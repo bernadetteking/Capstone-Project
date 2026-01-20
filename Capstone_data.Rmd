@@ -1,0 +1,181 @@
+---
+title: "Capstone Data Analysis"
+author: "Bernadette King"
+date: "2025-10-09"
+output: html_document
+---
+
+```{r}
+library(haven)
+library(dplyr)
+library(purrr)
+library(pacman)
+pacman::p_load(VIM, mice, lattice, dplyr)
+library(tidyr)
+install.packages("table1")
+library(table1)
+```
+
+```{r}
+#uploading data sets
+physical_act<- read_xpt("~/Downloads/PAQ_L.xpt")
+weight<-read_xpt ("~/Downloads/WHQ_L.xpt")
+income <- read_xpt("~/Downloads/INQ_L.xpt.txt")
+diet1<- read_xpt("~/Downloads/DR1IFF_L.xpt.txt")
+diet2<-read_xpt("~/Downloads/DR2IFF_L.xpt")
+bp<-read_xpt("~/Downloads/BPQ_L.xpt")
+smoking<-read_xpt("~/Downloads/SMQ_L.xpt.txt")
+insurance<- read_xpt ("~/Downloads/HIQ_L.xpt")
+conditions<-read_xpt("~/Downloads/MCQ_L.xpt")
+alcohol<-read_xpt("~/Downloads/ALQ_L.xpt")
+demographics <-read_xpt("~/Downloads/DEMO_L.xpt")
+
+#combining multiple rows by SEQN number 
+diet1_cleaned <- diet1 %>%
+  group_by(SEQN) %>%
+  summarise(across(where(is.numeric), ~ sum(.x, na.rm = TRUE)))
+
+diet2_cleaned <- diet2 %>%
+  group_by(SEQN) %>%
+  summarise(across(where(is.numeric), ~ sum(.x, na.rm = TRUE)))
+
+#combining datasets into one
+datasets <-list(physical_act,weight,income, diet1_cleaned, diet2_cleaned, bp, smoking, insurance, conditions, alcohol, demographics)
+
+merged_data <- reduce(datasets, full_join, by = "SEQN")
+
+```
+
+```{r}
+#eliminating participants under the age of 18
+
+adults_only <- merged_data %>%
+  filter(RIDAGEYR >= 18)
+
+
+#removing unnecessary columns 
+library(dplyr)
+
+
+
+```
+
+```{r}
+
+#creating new CVD variable to determine if they have any of the four cardiovascular diseases (angina, heart attack, coronary heart disease, stroke, or congestive heart failure)
+
+merged_data <- merged_data %>%
+  mutate(CVD = if_else(
+    MCQ160B == 1 | MCQ160C == 1 | MCQ160D == 1 | MCQ160E == 1 | MCQ160F == 1,
+    1, 0
+  ))
+
+
+```
+
+```{r}
+#adding up caffeine intake over two day period
+
+merged_data <- merged_data %>%
+  mutate(total_caffeine = DR1ICAFF + DR2ICAFF)
+
+#categorizing intake by excessive and normal 
+merged_data <- merged_data %>%
+  mutate(caffeine_group = if_else(total_caffeine > 400, "Excessive", "Normal"))
+
+#categorizing income levels 
+
+merged_data <- merged_data %>%
+  mutate(income_category = case_when(
+    INDFMMPC == 1 ~ 0,
+    INDFMMPC == 2 ~ 1,
+    INDFMMPC == 3 ~ 2,
+    TRUE ~ NA  # Handles missing or unexpected values
+  ))
+table(merged_data$INDFMMPC)
+
+merged_data$income_category <- factor(merged_data$income_category, levels = c(0:2), labels = c("Low", "Middle", "High"))
+
+#categorizing high blood pressure and high cholesterol
+
+merged_data <- merged_data %>%
+  mutate(high_BP = case_when(
+    BPQ020 == 1 ~ 0,
+    BPQ020 == 2 ~ 1,
+    TRUE ~ NA # Handles missing or unexpected values
+  ))
+merged_data$high_BP <- factor(merged_data$high_BP, levels = c(0:1), labels = c("Yes", "No"))
+
+
+merged_data <- merged_data %>%
+  mutate(high_cholesterol = case_when(
+    BPQ080 == 1 ~ 0,
+    BPQ080 == 2 ~ 1,
+    TRUE ~ NA  # Handles missing or unexpected values
+  ))
+merged_data$high_cholesterol <- factor(merged_data$high_cholesterol, levels = c(0:1), labels = c("Yes", "No"))
+
+
+merged_data$CVD <- factor(merged_data$CVD, levels = c(0:1), labels = c("No", "Yes"))
+#labeling gender
+
+merged_data <- merged_data %>%
+  mutate(gender = case_when(
+    RIAGENDR == 1 ~ 1,
+    RIAGENDR == 2 ~ 2,
+    TRUE ~ NA  # Handles missing or unexpected values
+  ))
+
+merged_data$gender <- factor(merged_data$gender, levels = c(1:2), labels = c("Male", "Female"))
+
+#categorizing health insurance
+merged_data <- merged_data %>%
+  mutate(health_ins = case_when(
+    HIQ011 == 1 ~ 0,
+    HIQ011 == 2 ~ 1,
+    TRUE ~ NA  # Handles missing or unexpected values
+  ))
+merged_data$health_ins <- factor(merged_data$health_ins, levels = c(0:1), labels = c("Yes", "No"))
+#categorize race
+
+merged_data <- merged_data %>%
+  mutate(race = case_when(
+    RIDRETH3 == 1 ~ 1,
+    RIDRETH3 == 2 ~ 2,
+    RIDRETH3 == 3 ~ 3,
+    RIDRETH3 == 4 ~ 4,
+    RIDRETH3 == 6 ~ 5,
+    RIDRETH3 == 7 ~ 6,
+    TRUE ~ NA  # Handles missing or unexpected values
+  ))
+merged_data$race <- factor(merged_data$race, levels = c(1:6), labels = c("Mexican American", "Other Hispanic", "Non-Hispanic White", "Non-Hispanic Black", "Non-Hispanic Asian", "Other Race (including Mixed Race)"))
+```
+
+```{r}
+#Imputation of dataset to eliminate missing data
+
+merged_data <- merged_data %>%
+  mutate(across(where(is.character), as.factor))
+
+imp_variables <- c("RIDAGEYR", "income_category","gender","CVD", "high_BP", "high_cholesterol", "race", "health_ins","caffeine_group")
+
+merged_data <- as.data.frame(merged_data) %>%
+  dplyr::select(c("RIDAGEYR", "income_category","gender","CVD", "high_BP", "high_cholesterol", "race", "health_ins","caffeine_group"))
+
+class(merged_data)
+
+imp <- mice(merged_data, # dataframe
+            m = 10, # number of imputations, 5 is default,  5-10 is usually enough but some set it to the number of variables being imputed. 
+            maxit = 5, # number of imputations got get the imputation model to converge. The default is 5
+            seed = 1000000)
+
+# Double checking that imputation worked
+complete_data <- complete(imp, 1)
+colSums(is.na(complete_data))
+```
+
+
+```{r}
+#Creating descriptives table
+table1(~RIDAGEYR +gender+CVD+income_category+race+health_ins+ high_BP+high_cholesterol|caffeine_group,data= complete_data)
+```
